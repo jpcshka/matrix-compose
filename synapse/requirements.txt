@@ -1,0 +1,1 @@
+synapse-s3-storage-provider==1.7.0

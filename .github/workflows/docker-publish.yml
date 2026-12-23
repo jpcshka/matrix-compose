@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'synapse/Dockerfile'
+      - 'synapse/requirements.txt'
 
 env:
   REGISTRY: ghcr.io
