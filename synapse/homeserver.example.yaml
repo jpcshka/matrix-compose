@@ -42,7 +42,7 @@ database:
     user: synapse_user
     password: your-strong-password
     dbname: synapse
-    host: database-ip
+    host: postgresdb
     port: 5432
     cp_min: 5
     cp_max: 10
@@ -75,13 +75,30 @@ url_preview_ip_range_blacklist:
   - 10.0.0.0/8
   - 172.16.0.0/12
   - 192.168.0.0/16
+  - 100.64.0.0/10
+  - 192.0.0.0/24
+  - 169.254.0.0/16
+  - 192.88.99.0/24
+  - 198.18.0.0/15
+  - 192.0.2.0/24
+  - 198.51.100.0/24
+  - 203.0.113.0/24
+  - 224.0.0.0/4
+  - ::1/128
+  - fe80::/10
+  - fc00::/7
+  - 2001:db8::/32
+  - ff00::/8
+  - fec0::/10
 
 trusted_key_servers:
   - server_name: "matrix.org"
 
 experimental_features:
-  msc4222_enabled: true
   msc4354_enabled: true
+  msc4143_enabled: true
+  msc4502_enabled: true # membership look-ups for lk-jwt-service
+  msc4512_enabled: true # proxying /rtc/livekit/* to lk-jwt-service
 
 max_event_delay_duration: 24h
 rc_message:
@@ -91,7 +108,17 @@ rc_delayed_event_mgmt:
   per_second: 1
   burst_count: 20
 
+app_service_config_files:
+  - /data/lkjwt-service.yaml
+
 matrix_rtc:
   transports:
-  - type: livekit
-    livekit_service_url: https://livekit.example.com/livekit/jwt
+    - type: livekit
+      url: wss://livekit.example.com/livekit/sfu
+      livekit_service_url: https://livekit.example.com/livekit/jwt
+    - type: m.livekit
+      url: wss://livekit.example.com/livekit/sfu
+      livekit_service_url: https://livekit.example.com/livekit/jwt
+  # Lets clients know that Synapse supports the stable form of the LiveKit endpoints which
+  # is included in lk-jwt-service 0.10.0 and above.
+  advertise_msc4195_stable: true

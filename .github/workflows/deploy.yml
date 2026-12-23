@@ -23,7 +23,7 @@ jobs:
       
       - name: Validate Caddyfile
         run: |
-          grep -v '^#' .env.example | sed 's/ #.*$//' > .env.validation
+          grep -v '^#' .env.example | sed -e 's/ #.*$//' -e "s/^GRAFANA_PASSWORD_HASH='\(.*\)'$/GRAFANA_PASSWORD_HASH=\1/" > .env.validation
           docker run --rm \
             -v ${{ github.workspace }}/caddy:/etc/caddy \
             --env-file .env.validation \

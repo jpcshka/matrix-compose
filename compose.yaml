@@ -27,6 +27,7 @@ services:
     restart: unless-stopped
     networks:
       - synapse
+      - lkjwt
       - monitoring
   
   caddy:
@@ -78,15 +79,19 @@ services:
       - monitoring
 
   lkjwt:
-    image: ghcr.io/element-hq/lk-jwt-service:0.10.1
+    image: ghcr.io/element-hq/lk-jwt-service:0.11.0
     environment:
       - LIVEKIT_JWT_BIND=${LIVEKIT_JWT_BIND}
       - LIVEKIT_URL=${LIVEKIT_WSS_URL}
       - LIVEKIT_KEY=${LIVEKIT_DEVKEY}
       - LIVEKIT_SECRET=${LIVEKIT_SECRET}
-      - LIVEKIT_FULL_ACCESS_HOMESERVERS=${MAIN_URL}
+      - LIVEKIT_HS_SERVER_NAME=${MAIN_URL}
+      - LIVEKIT_AS_REGISTRATION_FILE=/etc/lkjwt-service.yaml
+      - LIVEKIT_CS_API_URL_OVERRIDES=${MAIN_URL}=http://synapse:8008
     expose:
       - 6080
+    volumes:
+      - /var/lib/matrix-compose/data/lkjwt-service.yaml:/etc/lkjwt-service.yaml:ro
     depends_on:
       - livekit
     restart: unless-stopped

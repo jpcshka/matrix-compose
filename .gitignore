@@ -2,6 +2,8 @@
 *.env
 
 livekit.yaml
+lkjwt-service.yaml
+homeserver.yaml
 *.html
 *.js
 *.css

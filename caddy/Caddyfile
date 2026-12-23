@@ -1,10 +1,14 @@
 {
 	email {$ADMIN_EMAIL}
 
-	admin :2019
+	admin localhost:2019
 	metrics {
 		per_host
 	}
+}
+
+:2018 {
+	metrics
 }
 
 (settings) {
