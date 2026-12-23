@@ -30,6 +30,7 @@
 - **[Prometheus](https://github.com/prometheus/prometheus)**: Сервис сбора метрик, разрабатывается Cloud Native Computing Foundation на языке Go.
 - **[Grafana OSS](https://github.com/grafana/grafana)**: Платформа наблюдаемости и визуализации данных, разрабатывается Grafana Labs на языке Go.
 - **[Node Exporter](https://github.com/prometheus/node_exporter)**: Экспортер системных метрик, разрабатывается Cloud Native Computing Foundation на языке Go.
+- **[Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)**: Экспортер метрик PostgreSQL, разрабатывается сообществом Prometheus Community на языке Go.
 
 ---
 
@@ -364,7 +365,7 @@ Docker Compose монтирует этот файл в Synapse как `/data/lkj
 
 ### Prometheus & Grafana
 
-Стек мониторинга на базе официальных образов: [Prometheus](https://hub.docker.com/r/prom/prometheus) собирает настроенные метрики, [node-exporter](https://hub.docker.com/r/prom/node-exporter) — метрики хоста, [Grafana](https://hub.docker.com/r/grafana/grafana) — визуализация.
+Стек мониторинга на базе официальных образов: [Prometheus](https://hub.docker.com/r/prom/prometheus) собирает настроенные метрики, [node-exporter](https://hub.docker.com/r/prom/node-exporter) — метрики хоста, [postgres-exporter](https://hub.docker.com/r/prometheuscommunity/postgres-exporter) — метрики PostgreSQL, [Grafana](https://hub.docker.com/r/grafana/grafana) — визуализация.
 
 Для сбора метрик Synapse необходимо добавить в `homeserver.yaml`:
 
@@ -376,6 +377,17 @@ listeners:
     type: metrics
     bind_addresses: ['0.0.0.0']
 ```
+
+Для сбора метрик PostgreSQL создайте отдельного пользователя и выдайте ему необходимые права:
+
+```sql
+CREATE USER postgres_exporter;
+\password postgres_exporter
+GRANT pg_monitor TO postgres_exporter;
+GRANT CONNECT ON DATABASE synapse TO postgres_exporter;
+```
+
+Укажите пользователя и пароль в `.env`. Prometheus собирает метрики с `pg_exporter:9187`. 
 
 В примере `livekit/livekit.example.yaml` метрики LiveKit включаются настройкой:
 
@@ -397,6 +409,7 @@ docker compose exec -it caddy caddy hash-password --algorithm argon2id
 
 **Подробнее:**
 - [Документация Prometheus](https://prometheus.io/docs/introduction/overview/)
+- [Документация Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)
 - [Документация Grafana](https://grafana.com/docs/grafana/latest/)
 - [Caddy hash-password](https://caddyserver.com/docs/command-line#caddy-hash-password)
 - [Документация Synapse](https://element-hq.github.io/synapse/latest/metrics-howto.html)

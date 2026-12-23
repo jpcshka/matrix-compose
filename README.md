@@ -33,6 +33,7 @@ A ready-to-use configuration for deploying a Matrix homeserver via Docker Compos
 - **[Prometheus](https://github.com/prometheus/prometheus)**: Metrics collection service, developed by Cloud Native Computing Foundation in Go.
 - **[Grafana OSS](https://github.com/grafana/grafana)**: Observability and data visualization platform, developed by Grafana Labs in Go.
 - **[Node Exporter](https://github.com/prometheus/node_exporter)**: System metrics exporter, developed by Cloud Native Computing Foundation in Go.
+- **[Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)**: PostgreSQL metrics exporter, developed by the Prometheus Community in Go.
 
 
 ---
@@ -368,7 +369,7 @@ Docker Compose mounts this file into Synapse as `/data/lkjwt-service.yaml` and i
 
 ### Prometheus & Grafana
 
-Monitoring stack based on official images: [Prometheus](https://hub.docker.com/r/prom/prometheus) collects configured metrics, [node-exporter](https://hub.docker.com/r/prom/node-exporter) — host metrics, [Grafana](https://hub.docker.com/r/grafana/grafana) — visualization.
+Monitoring stack based on official images: [Prometheus](https://hub.docker.com/r/prom/prometheus) collects configured metrics, [node-exporter](https://hub.docker.com/r/prom/node-exporter) — host metrics, [postgres-exporter](https://hub.docker.com/r/prometheuscommunity/postgres-exporter) — PostgreSQL metrics, [Grafana](https://hub.docker.com/r/grafana/grafana) — visualization.
 
 To enable Synapse metrics, add to `homeserver.yaml`:
 
@@ -380,6 +381,17 @@ listeners:
     type: metrics
     bind_addresses: ['0.0.0.0']
 ```
+
+To collect PostgreSQL metrics, create a separate user and grant it the necessary permissions:
+
+```sql
+CREATE USER postgres_exporter;
+\password postgres_exporter
+GRANT pg_monitor TO postgres_exporter;
+GRANT CONNECT ON DATABASE synapse TO postgres_exporter;
+```
+
+Set the username and password in `.env`. Prometheus collects metrics from `pg_exporter:9187`.
 
 In the `livekit/livekit.example.yaml` example, LiveKit metrics are enabled with:
 
@@ -400,6 +412,7 @@ docker compose exec -it caddy caddy hash-password --algorithm argon2id
 
 **See also:**
 - [Prometheus Documentation](https://prometheus.io/docs/introduction/overview/)
+- [Postgres Exporter Documentation](https://github.com/prometheus-community/postgres_exporter)
 - [Grafana Documentation](https://grafana.com/docs/grafana/latest/)
 - [Caddy hash-password](https://caddyserver.com/docs/command-line#caddy-hash-password)
 - [Synapse Metrics](https://element-hq.github.io/synapse/latest/metrics-howto.html)
