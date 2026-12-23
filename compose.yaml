@@ -76,7 +76,6 @@ services:
     restart: unless-stopped
     networks:
       - livekit
-      - monitoring
 
   lkjwt:
     image: ghcr.io/element-hq/lk-jwt-service:0.11.0
