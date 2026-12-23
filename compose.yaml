@@ -122,6 +122,18 @@ services:
     networks:
       - monitoring
 
+  pg_exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    command:
+      - --datasource.uri=postgresdb:5432/synapse?sslmode=disable
+    environment:
+      - DATA_SOURCE_USER=${POSTGRES_EXPORTER_USER}
+      - DATA_SOURCE_PASS=${POSTGRES_EXPORTER_PASSWORD}
+    restart: unless-stopped
+    networks:
+      - synapse
+      - monitoring
+
   grafana:
     image: grafana/grafana:13.4.0
     expose:
