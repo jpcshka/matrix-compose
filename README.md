@@ -43,10 +43,13 @@ A ready-to-use configuration for deploying a Matrix homeserver via Docker Compos
 ```text
 .
 ├── caddy/              # Caddy configuration (Caddyfile)
-├── livekit/            # LiveKit configuration example (livekit.yaml.example)
+├── livekit/            # LiveKit configuration example (livekit.example.yaml)
 ├── prometheus/         # Prometheus configuration (prometheus.yml)
-├── static/             # Static files for the placeholder page (html, css, js)
-├── synapse/            # Synapse with S3 support (Dockerfile, homeserver.example.yaml)
+├── static/             # Static files
+├── synapse/            # Dockerfile and configuration examples for Synapse and lk-jwt-service
+│   ├── Dockerfile
+│   ├── homeserver.example.yaml
+│   └── lkjwt-service.example.yaml
 ├── .env.example        # Environment variables example
 └── compose.yaml        # Main compose file
 ```
@@ -106,12 +109,18 @@ grafana.example.com  A    203.0.113.1
 cp .env.example .env
 ```
 
-2. Read the [Components](#components) section and configure each service according to the documentation.
+2. Prepare the database and configure Synapse, LiveKit, and lk-jwt-service as described in the [Components](#components) section. Make sure domains and keys match across the configuration files and `.env`.
 
 3. Start:
 
 ```bash
 docker compose up -d
+```
+
+Check the service status:
+
+```bash
+docker compose ps
 ```
 
 > Make sure your DNS records are configured and ports are open before starting — Caddy won't issue certificates without external access.
@@ -152,7 +161,9 @@ Add the following line to `homeserver.yaml`:
 public_baseurl: "https://matrix.example.com/"
 ```
 
-You also need to configure the Postgres connection:
+The PostgreSQL database is prepared separately before starting Synapse, so its credentials are not passed through `compose.yaml`. The `postgresdb` service uses an existing `postgres_data` volume; its initial setup is not configured in Compose. Create the database and user as described in the [Synapse documentation](https://element-hq.github.io/synapse/latest/postgres.html).
+
+Configure the Postgres connection in `homeserver.yaml`:
 
 ```yaml
 database:
@@ -186,12 +197,14 @@ listeners:
     x_forwarded: true
 ```
 
-You also need to enable MSCs (Matrix spec proposals) and specify the LiveKit server domain:
+You also need to enable MSCs (Matrix spec proposals), add the lk-jwt-service registration file, and specify the LiveKit addresses:
 
 ```yaml
 experimental_features:
-  msc4222_enabled: true
   msc4354_enabled: true
+  msc4143_enabled: true
+  msc4502_enabled: true
+  msc4512_enabled: true
 
 max_event_delay_duration: 24h
 rc_message:
@@ -201,11 +214,23 @@ rc_delayed_event_mgmt:
   per_second: 1
   burst_count: 20
 
+app_service_config_files:
+  - /data/lkjwt-service.yaml
+
 matrix_rtc:
+  advertise_msc4195_stable: true
   transports:
-  - type: livekit
-    livekit_service_url: https://livekit.example.com/livekit/jwt
+    - type: livekit
+      url: wss://livekit.example.com/livekit/sfu
+      livekit_service_url: https://livekit.example.com/livekit/jwt
+    - type: m.livekit
+      url: wss://livekit.example.com/livekit/sfu
+      livekit_service_url: https://livekit.example.com/livekit/jwt
 ```
+
+The `/data/lkjwt-service.yaml` file registers lk-jwt-service as an application service in Synapse. Docker Compose mounts `/var/lib/matrix-compose/data` into Synapse as `/data`, so the file must be created on the server at `/var/lib/matrix-compose/data/lkjwt-service.yaml`. See the [lk-jwt-service](#lk-jwt-service) section for configuration details.
+
+`m.livekit` is the new MatrixRTC transport type, while `livekit` is kept for compatibility with older clients. Both transports point to the same LiveKit server. The `url` must exactly match `LIVEKIT_WSS_URL` in `.env`, including the path and trailing slash.
 
 To enable S3 storage, configure the storage provider:
 
@@ -283,23 +308,27 @@ The value 7500000 is recommended by the [quic-go](https://github.com/quic-go/qui
 Media server for MatrixRTC. LiveKit does not support environment variables for most configuration parameters, so all settings are defined directly in `livekit/livekit.yaml`. Copy the example and fill it in:
 
 ```bash
-cp livekit/livekit.yaml.example livekit/livekit.yaml
+cp livekit/livekit.example.yaml livekit/livekit.yaml
 ```
 
-Instead of opening dozens of ports, UDP mux is used. The number of ports must be **no less than the number of CPU cores on the server**:
+Set `rtc.node_ip` to the server's public IP address when using `use_external_ip: false`. Instead of opening dozens of ports, UDP mux is used. For performance, the developers recommend a port range at least as large as the number of vCPUs:
 
 ```yaml
 rtc:
   udp_port: 50100-50101
 ```
 
-You also need to expose these ports in `compose.yaml`:
+This range must match the ports in `compose.yaml` and be open in the server firewall and, if necessary, the provider's firewall:
 
 ```yaml
 livekit:
   ports:
     - "50100-50101:50100-50101/udp"
 ```
+
+The key and secret in `keys` must match `LIVEKIT_DEVKEY` and `LIVEKIT_SECRET` in `.env`. Set `webhook.api_key` to the same key. The webhook sends LiveKit events to lk-jwt-service and is used to handle participants leaving a call.
+
+In `compose.yaml`, LiveKit is connected only to the `livekit` network: in the current environment, connecting it to a second network caused WebRTC issues. As a result, Prometheus does not collect LiveKit metrics by default.
 
 If you use multiple LiveKit servers, Redis is required.
 
@@ -312,14 +341,34 @@ If you use multiple LiveKit servers, Redis is required.
 
 ### lk-jwt-service
 
-Authorization service for MatrixRTC based on the [official image](https://github.com/element-hq/lk-jwt-service/pkgs/container/lk-jwt-service). Acts as middleware between the client and LiveKit: issues JWT tokens that authorize participation in a call. All parameters are passed via environment variables in `.env` — no separate configuration file is required.
+Authorization service for MatrixRTC based on the [official image](https://github.com/element-hq/lk-jwt-service/pkgs/container/lk-jwt-service). Acts as middleware between the client and LiveKit: issues JWT tokens that authorize participation in a call. Starting with version 0.11, lk-jwt-service runs as an application service and requires a registration file in Synapse.
+
+Copy the example to the Synapse data directory:
+
+```bash
+sudo cp -n synapse/lkjwt-service.example.yaml /var/lib/matrix-compose/data/lkjwt-service.yaml
+```
+
+Generate two independent random tokens, for example by running this command twice:
+
+```bash
+openssl rand -hex 32
+```
+
+Set the generated values as `as_token` and `hs_token` in `/var/lib/matrix-compose/data/lkjwt-service.yaml`. Check that `io.element.msc4512.proxy_url` points to `http://lkjwt:6080`.
+
+Docker Compose mounts this file into Synapse as `/data/lkjwt-service.yaml` and into lk-jwt-service as `/etc/lkjwt-service.yaml`, read-only. Restrict access to the file: it contains secret tokens. The file must still be readable by both services.
+
+**See also:**
+- [lk-jwt-service deployment](https://github.com/element-hq/lk-jwt-service/blob/main/docs/deployment.md)
+- [Application service registration file](https://github.com/element-hq/lk-jwt-service/blob/main/docs/configuration.md#the-app-service-registration-file)
 
 
 ---
 
 ### Prometheus & Grafana
 
-Monitoring stack based on official images: [Prometheus](https://hub.docker.com/r/prom/prometheus) collects metrics from all services, [node-exporter](https://hub.docker.com/r/prom/node-exporter) — host metrics, [Grafana](https://hub.docker.com/r/grafana/grafana) — visualization.
+Monitoring stack based on official images: [Prometheus](https://hub.docker.com/r/prom/prometheus) collects configured metrics, [node-exporter](https://hub.docker.com/r/prom/node-exporter) — host metrics, [Grafana](https://hub.docker.com/r/grafana/grafana) — visualization.
 
 To enable Synapse metrics, add to `homeserver.yaml`:
 
@@ -332,19 +381,21 @@ listeners:
     bind_addresses: ['0.0.0.0']
 ```
 
-To enable LiveKit metrics, add to `livekit/livekit.yaml`:
+In the `livekit/livekit.example.yaml` example, LiveKit metrics are enabled with:
 
 ```yaml
-prometheus_port: 6789
+prometheus:
+  port: 6789
 ```
 
-Caddy exposes metrics on port `2019` — this is already configured in `Caddyfile` and `prometheus/prometheus.yml`, no additional steps required.
+However, Prometheus does not collect LiveKit metrics by default: the services do not share a network, and the LiveKit target is absent from `prometheus/prometheus.yml`.
+
+Caddy exposes metrics on a separate port, `2018` — this is configured in `Caddyfile` and `prometheus/prometheus.yml`. The Caddy Admin API listens on `localhost:2019` inside the container and is used to reload the configuration.
 
 Grafana is available via Caddy with basic_auth. To generate a password hash (argon2id):
 
 ```bash
-docker compose exec -it caddy sh
-caddy hash-password --algorithm argon2id --plaintext 'yourpassword'
+docker compose exec -it caddy caddy hash-password --algorithm argon2id
 ```
 
 **See also:**
@@ -406,6 +457,8 @@ if [ -n "$CADDYFILE_CHANGED" ]; then
   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
 fi
 
+docker image prune -af
+
 echo "Done!"
 ```
 
@@ -451,6 +504,8 @@ ssh-keyscan -t ed25519 example.com
 ### Media Cleanup
 
 With the S3 module enabled, Synapse still saves media files locally. To transfer already accumulated files to S3 and free up local storage, the plugin developers provide the `s3_media_upload` script.
+
+> The command with `--delete` removes local copies of files. Before running it, make sure the correct database and bucket are configured, and that backups and media recovery from S3 have been verified.
 
 1. Download the script:
 
