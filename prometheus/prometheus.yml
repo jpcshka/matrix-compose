@@ -15,10 +15,6 @@ scrape_configs:
     static_configs:
       - targets: ['caddy:2018']
 
-  - job_name: "livekit"
-    static_configs:
-      - targets: ["livekit:6789"]
-
   - job_name: "node"
     static_configs:
       - targets: 
