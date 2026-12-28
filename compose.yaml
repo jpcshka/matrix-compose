@@ -124,6 +124,8 @@ services:
 
   pg_exporter:
     image: prometheuscommunity/postgres-exporter:v0.21.1
+    expose:
+      - 9187
     command:
       - --datasource.uri=postgresdb:5432/synapse?sslmode=disable
     environment:
@@ -133,6 +135,32 @@ services:
     networks:
       - synapse
       - monitoring
+    
+  vector:
+    image: timberio/vector:0.64.0-distroless-static
+    command: -c /etc/vector/vector.yaml
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - vector_data:/var/lib/vector
+    restart: unless-stopped
+    networks:
+      - logs
+  
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.57.0
+    command:
+      - -storageDataPath=/victoria-logs-data
+      - -retentionPeriod=7d
+      - -retention.maxDiskSpaceUsageBytes=2GiB
+    expose:
+      - 9428
+    volumes:
+      - victorialogs-data:/victoria-logs-data
+    restart: unless-stopped
+    networks:
+      - logs
+      - graf
 
   grafana:
     image: grafana/grafana:13.4.0
@@ -153,6 +181,7 @@ networks:
   grafana:
   monitoring:
   graf:
+  logs:
 
 volumes:
   postgres_data:
@@ -160,6 +189,8 @@ volumes:
   caddy_config:
   prometheus_data:
   grafana-storage:
+  vector_data:
+  victorialogs-data:
 
 # image, build and command
 # ports 

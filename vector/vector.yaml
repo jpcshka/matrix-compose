@@ -1,0 +1,31 @@
+sources:
+  containers:
+    type: docker_logs
+    include_labels:
+      - com.docker.compose.project=matrix-compose
+    exclude_containers:
+      - matrix-compose-vector
+      - matrix-compose-victorialogs
+
+sinks:
+  victorialogs:
+    type: http
+    inputs:
+      - containers
+    uri: "http://victorialogs:9428/insert/jsonline"
+    compression: gzip
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+    healthcheck:
+      enabled: false
+    request:
+      headers:
+        VL-Stream-Fields: container_name
+        VL-Msg-Field: message
+        VL-Time-Field: timestamp
+    buffer:
+      type: disk
+      max_size: 536870912
+      when_full: block
