@@ -7,11 +7,53 @@ sources:
       - matrix-compose-vector
       - matrix-compose-victorialogs
 
+transforms:
+  normalize:
+    type: remap
+    inputs:
+      - containers
+    source: |
+      .service = .label."com.docker.compose.service" || .container_name
+
+      raw = string!(.message)
+      p = parse_json(raw) ?? {}
+      lvl = string(p.level) ?? string(p.severity) ?? ""
+
+      if lvl == "" {
+        m = parse_regex(raw, r'^(?:\S+\s+|.{1,80}\[\d+\]\s+)(?P<level>TRACE|DEBUG|INFO|NOTICE|LOG|WARN|WARNING|ERROR|FATAL|PANIC)(?:\s|:)') ?? {}
+        lvl = string(m.level) ?? ""
+      }
+
+      if lvl != "" {
+        .level = downcase(lvl)
+        if .level == "warn" {
+          .level = "warning"
+        }
+        if .level == "log" || .level == "notice" {
+          .level = "info"
+        }
+        if .level == "fatal" || .level == "panic" {
+          .level = "critical"
+        }
+      }
+
+      if is_object(p) && p != {} {
+        .message = string(p.message) ?? string(p.msg) ?? raw
+        del(p.msg)
+        del(p.message)
+        del(p.level)
+        del(p.severity)
+
+        if p != {} {
+          .app = p
+        }
+      }
+
 sinks:
   victorialogs:
     type: http
     inputs:
-      - containers
+      - normalize
     uri: "http://victorialogs:9428/insert/jsonline"
     compression: gzip
     encoding:
