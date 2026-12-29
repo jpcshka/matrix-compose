@@ -99,7 +99,9 @@ services:
   
   prometheus:
     image: prom/prometheus:v3.17.0
-    command: --config.file=/etc/prometheus/prometheus.yml
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --log.format=json
     expose:
       - 9090
     volumes:
@@ -112,7 +114,9 @@ services:
 
   node_exporter:
     image: prom/node-exporter:v1.13.1
-    command: --path.rootfs=/host
+    command:
+      - --path.rootfs=/host
+      - --log.format=json
     expose:
       - 9100
     pid: host
@@ -128,6 +132,7 @@ services:
       - 9187
     command:
       - --datasource.uri=postgresdb:5432/synapse?sslmode=disable
+      - --log.format=json
     environment:
       - DATA_SOURCE_USER=${POSTGRES_EXPORTER_USER}
       - DATA_SOURCE_PASS=${POSTGRES_EXPORTER_PASSWORD}
@@ -166,6 +171,8 @@ services:
     image: grafana/grafana:13.4.0
     expose:
       - 3000
+    environment:
+      - GF_LOG_CONSOLE_FORMAT=json
     volumes:
       - grafana-storage:/var/lib/grafana
     restart: unless-stopped
