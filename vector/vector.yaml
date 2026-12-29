@@ -1,11 +1,14 @@
+secret:
+  compose:
+    type: directory
+    path: /run/secrets
+
 sources:
   containers:
-    type: docker_logs
-    include_labels:
-      - com.docker.compose.project=matrix-compose
-    exclude_containers:
-      - matrix-compose-vector
-      - matrix-compose-victorialogs
+    type: splunk_hec
+    address: "0.0.0.0:8088"
+    valid_tokens:
+      - "SECRET[compose.logs_token]"
 
 transforms:
   normalize:
@@ -13,7 +16,10 @@ transforms:
     inputs:
       - containers
     source: |
-      .service = .label."com.docker.compose.service" || .container_name
+      .container_name = del(.tag)
+      .service = .attrs."com.docker.compose.service" || .container_name
+      .stream = del(.source)
+      del(.attrs)
 
       raw = string!(.message)
       p = parse_json(raw) ?? {}

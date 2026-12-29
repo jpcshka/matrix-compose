@@ -1,5 +1,20 @@
+x-logging: &logging
+  driver: splunk
+  options:
+    splunk-url: "http://127.0.0.1:8088"
+    splunk-token: "${LOGS_TOKEN:?LOGS_TOKEN is required}"
+    splunk-format: "inline"
+    splunk-verify-connection: "false"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service"
+    mode: non-blocking
+    max-buffer-size: "2m"
+    cache-max-size: "5m"
+    cache-max-file: "2"
+
 services:
   postgresdb:
+    logging: *logging
     image: postgres:18-alpine
     expose:
       - "5432"
@@ -15,6 +30,7 @@ services:
       - synapse
 
   synapse:
+    logging: *logging
     image: ghcr.io/jpcshka/synapse-s3:v1.167.1
     expose:
       - "8008"
@@ -31,6 +47,7 @@ services:
       - monitoring
   
   caddy:
+    logging: *logging
     image: caddy:2.11.9
     ports:
       - "80:80"
@@ -64,6 +81,7 @@ services:
       - monitoring
 
   livekit:
+    logging: *logging
     image: livekit/livekit-server:v1.14.1
     command: --config /etc/livekit.yaml
     ports:
@@ -78,6 +96,7 @@ services:
       - livekit
 
   lkjwt:
+    logging: *logging
     image: ghcr.io/element-hq/lk-jwt-service:0.11.0
     environment:
       - LIVEKIT_JWT_BIND=${LIVEKIT_JWT_BIND}
@@ -98,6 +117,7 @@ services:
       - lkjwt
   
   prometheus:
+    logging: *logging
     image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -113,6 +133,7 @@ services:
       - graf
 
   node_exporter:
+    logging: *logging
     image: prom/node-exporter:v1.13.1
     command:
       - --path.rootfs=/host
@@ -127,6 +148,7 @@ services:
       - monitoring
 
   pg_exporter:
+    logging: *logging
     image: prometheuscommunity/postgres-exporter:v0.21.1
     expose:
       - 9187
@@ -144,9 +166,12 @@ services:
   vector:
     image: timberio/vector:0.64.0-distroless-static
     command: -c /etc/vector/vector.yaml
+    ports:
+      - "127.0.0.1:8088:8088"
+    secrets:
+      - logs_token
     volumes:
       - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
-      - /var/run/docker.sock:/var/run/docker.sock
       - vector_data:/var/lib/vector
     restart: unless-stopped
     networks:
@@ -168,6 +193,7 @@ services:
       - graf
 
   grafana:
+    logging: *logging
     image: grafana/grafana:13.4.0
     expose:
       - 3000
@@ -180,6 +206,10 @@ services:
       - grafana
       - graf
 
+
+secrets:
+  logs_token:
+    environment: LOGS_TOKEN
 
 networks:
   synapse:
@@ -199,6 +229,7 @@ volumes:
   vector_data:
   victorialogs-data:
 
+# logging
 # image, build and command
 # ports 
 # environment variables
