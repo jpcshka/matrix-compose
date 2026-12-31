@@ -202,6 +202,7 @@ services:
       - 3000
     environment:
       - GF_LOG_CONSOLE_FORMAT=json
+      - GF_SERVER_ROOT_URL=https://${GRAFANA_URL}
     volumes:
       - grafana-storage:/var/lib/grafana
     restart: unless-stopped
