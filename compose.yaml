@@ -58,10 +58,12 @@ services:
       - LIVEKIT_ADDRESS=${LIVEKIT_ADDRESS}
       - LK_JWT_ADDRESS=${LK_JWT_ADDRESS}
       - GRAFANA_ADDRESS=${GRAFANA_ADDRESS}
+      - NTFY_ADDRESS=${NTFY_ADDRESS}
       - MAIN_URL=${MAIN_URL}
       - SYNAPSE_URL=${SYNAPSE_URL}
       - LIVEKIT_URL=${LIVEKIT_URL}
       - GRAFANA_URL=${GRAFANA_URL}
+      - NTFY_URL=${NTFY_URL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
       - GRAFANA_PASSWORD_HASH=${GRAFANA_PASSWORD_HASH}
     volumes:
@@ -79,6 +81,7 @@ services:
       - lkjwt
       - grafana
       - monitoring
+      - ntfy
 
   livekit:
     logging: *logging
@@ -205,7 +208,30 @@ services:
     networks:
       - grafana
       - graf
+      - ntfy
 
+  ntfy:
+    logging: *logging
+    image: binwiederhier/ntfy:v2.41.0
+    command: serve
+    environment:
+      - NTFY_BASE_URL=https://${NTFY_URL}
+      - NTFY_UPSTREAM_BASE_URL=https://ntfy.sh
+      - NTFY_BEHIND_PROXY=true
+      - NTFY_CACHE_FILE=/var/lib/ntfy/cache.db
+      - NTFY_CACHE_DURATION=24h
+      - NTFY_AUTH_FILE=/var/lib/ntfy/auth.db
+      - NTFY_AUTH_DEFAULT_ACCESS=deny-all
+      - NTFY_ENABLE_LOGIN=true
+      - NTFY_WEB_ROOT=disable
+      - NTFY_LOG_FORMAT=json
+    expose:
+      - 80
+    volumes:
+      - ntfy_data:/var/lib/ntfy
+    restart: unless-stopped
+    networks:
+      - ntfy
 
 secrets:
   logs_token:
@@ -219,6 +245,7 @@ networks:
   monitoring:
   graf:
   logs:
+  ntfy:
 
 volumes:
   postgres_data:
@@ -228,6 +255,7 @@ volumes:
   grafana-storage:
   vector_data:
   victorialogs-data:
+  ntfy_data:
 
 # logging
 # image, build and command

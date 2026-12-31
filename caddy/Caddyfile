@@ -131,3 +131,20 @@
 		header_up -Authorization
 	}
 }
+
+{$NTFY_URL} {
+	import settings
+
+	@ntfy {
+		method GET
+		path /alerts/auth /alerts/json
+	}
+
+	handle @ntfy {
+		reverse_proxy {$NTFY_ADDRESS}
+	}
+
+	handle {
+		redir https://{$MAIN_URL}
+	}
+}

@@ -19,15 +19,16 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Validate compose.yaml
-        run: docker compose up --dry-run
+        run: docker compose --env-file .env.example up --dry-run
       
       - name: Validate Caddyfile
         run: |
+          CADDY_IMAGE=$(docker compose --env-file .env.example config --format json | jq -er '.services.caddy.image')
           grep -v '^#' .env.example | sed -e 's/ #.*$//' -e "s/^GRAFANA_PASSWORD_HASH='\(.*\)'$/GRAFANA_PASSWORD_HASH=\1/" > .env.validation
           docker run --rm \
             -v ${{ github.workspace }}/caddy:/etc/caddy \
             --env-file .env.validation \
-            caddy:latest caddy validate --config /etc/caddy/Caddyfile  
+            "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile
 
   deploy:
     name: Deploy to production
