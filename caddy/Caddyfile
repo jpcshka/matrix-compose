@@ -137,7 +137,7 @@
 
 	@ntfy {
 		method GET
-		path /alerts/auth /alerts/json
+		path /alerts/auth /alerts/json /alerts/ws
 	}
 
 	handle @ntfy {
