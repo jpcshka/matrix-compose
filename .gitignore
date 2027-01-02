@@ -7,3 +7,4 @@ homeserver.yaml
 *.html
 *.js
 *.css
+/caddy/grafana-mtls/

@@ -65,7 +65,6 @@ services:
       - GRAFANA_URL=${GRAFANA_URL}
       - NTFY_URL=${NTFY_URL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
-      - GRAFANA_PASSWORD_HASH=${GRAFANA_PASSWORD_HASH}
     volumes:
       - ./caddy:/etc/caddy 
       - ./static:/srv 

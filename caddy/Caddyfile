@@ -11,10 +11,7 @@
 	metrics
 }
 
-(settings) {
-	tls {
-		protocols tls1.3
-	}
+(http_settings) {
 	encode zstd gzip
 	header {
 		-Server
@@ -25,6 +22,13 @@
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
+}
+
+(settings) {
+	tls {
+		protocols tls1.3
+	}
+	import http_settings
 }
 
 {$MAIN_URL} {
@@ -122,13 +126,31 @@
 }
 
 {$GRAFANA_URL} {
-	import settings
+	import http_settings
 
-	basic_auth argon2id {
-		{$ADMIN_EMAIL} {$GRAFANA_PASSWORD_HASH}
+	tls {
+		protocols tls1.3
+		curves x25519mlkem768
+
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/grafana-mtls/ca.crt
+		}
 	}
-	reverse_proxy {$GRAFANA_ADDRESS} {
-		header_up -Authorization
+
+	map {http.request.tls.client.fingerprint} {grafana_allowed} {
+		import grafana-mtls/allowed.sha256
+		default 0
+	}
+
+	@allowed_client expression `{grafana_allowed} == "1"`
+
+	handle @allowed_client {
+		reverse_proxy {$GRAFANA_ADDRESS}
+	}
+
+	handle {
+		respond 404
 	}
 }
 
