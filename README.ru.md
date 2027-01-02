@@ -15,9 +15,11 @@
     - [LiveKit](#livekit)
     - [lk-jwt-service](#lk-jwt-service)
     - [Prometheus & Grafana](#prometheus--grafana)
+    - [Vector & VictoriaLogs](#vector--victorialogs)
 7. [Эксплуатация](#эксплуатация)
     - [Автоматический деплой](#автоматический-деплой)
     - [Очистка медиа](#очистка-медиа)
+    - [Алерты](#алерты)
 
 ---
 
@@ -30,8 +32,10 @@
 - **[Prometheus](https://github.com/prometheus/prometheus)**: Сервис сбора метрик, разрабатывается Cloud Native Computing Foundation на языке Go.
 - **[Grafana OSS](https://github.com/grafana/grafana)**: Платформа наблюдаемости и визуализации данных, разрабатывается Grafana Labs на языке Go.
 - **[Node Exporter](https://github.com/prometheus/node_exporter)**: Экспортер системных метрик, разрабатывается Cloud Native Computing Foundation на языке Go.
-- **[Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)**: Экспортер метрик PostgreSQL, разрабатывается сообществом Prometheus Community на языке Go.
-
+- **[Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)**: Экспортер метрик PostgreSQL, разрабатывается сообществом Prometheus Community на Go.
+- **[Vector](https://github.com/vectordotdev/vector)**: Сборщик логов, разрабатывается компанией Datadog на Rust.
+- **[VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs)**: Хранилище логов, разрабатывается компанией VictoriaMetrics на Go.
+- **[ntfy](https://github.com/binwiederhier/ntfy)**: Сервис push-уведомлений, разрабатывается Филиппом Хеккелем на Go.
 ---
 
 
@@ -39,18 +43,23 @@
 
 ```text
 .
-├── caddy/              # Конфигурация Caddy (Caddyfile)
+├── caddy/              # Caddyfile и локальный каталог сертификатов Grafana
+│   └── grafana-mtls/   # Сертификат CA и список разрешённых отпечатков (создаётся отдельно)
 ├── livekit/            # Пример конфигурации livekit (livekit.example.yaml)
 ├── prometheus/         # Конфигурация Prometheus (prometheus.yml)
 ├── static/             # Статические файлы
-├── synapse/            # Dockerfile и примеры конфигураций Synapse и lk-jwt-service
+├── synapse/            # Dockerfile, зависимости и примеры конфигураций
 │   ├── Dockerfile
 │   ├── homeserver.example.yaml
-│   └── lkjwt-service.example.yaml
+│   ├── lkjwt-service.example.yaml
+│   ├── log.example.yaml
+│   └── requirements.txt
+├── vector/             # Конфигурация сбора логов (vector.yaml)
 ├── .env.example        # Пример переменных окружения
 └── compose.yaml        # Основной файл запуска
 ```
 
+Каталог `caddy/grafana-mtls/` исключён из Git и создаётся пользователем.
 
 ---
 
@@ -84,13 +93,14 @@
 
 ## Подготовка DNS
 
-Сделайте А-записи для доменов Matrix homeserver и MatrixRTC. Укажите свой IP-адрес.
+Сделайте А-записи для доменов Matrix homeserver, MatrixRTC, Grafana и Ntfy.
 
 ```dns
 example.com          A    203.0.113.1
 matrix.example.com   A    203.0.113.1
 livekit.example.com  A    203.0.113.1
 grafana.example.com  A    203.0.113.1
+ntfy.example.com     A    203.0.113.1
 ```
 
 > Все сервисы размещаются на одном сервере, поэтому DNS-записи должны указывать на один IP-адрес.
@@ -106,7 +116,7 @@ grafana.example.com  A    203.0.113.1
 cp .env.example .env
 ```
 
-2. Подготовьте базу данных и конфигурации Synapse, LiveKit и lk-jwt-service согласно разделу [Описание компонентов](#описание-компонентов). Согласуйте домены и ключи в конфигурациях и `.env`.
+2. Подготовьте базу данных и конфигурации Synapse, LiveKit и lk-jwt-service согласно разделу [Описание компонентов](#описание-компонентов). Для доступа к Grafana подготовьте файлы mTLS, как описано в разделе [Caddy](#caddy). Согласуйте домены и ключи в конфигурациях и `.env`.
 
 3. Запустите:
 
@@ -136,7 +146,7 @@ Matrix homeserver на базе официального образа [matrixdot
 Создайте директорию:
 
 ```bash
-mkdir -p /var/lib/matrix-compose/data
+sudo mkdir -p /var/lib/matrix-compose/data
 ```
 
 Сгенерируйте файлы конфигураций:
@@ -147,10 +157,11 @@ docker run -it --rm \
     -e SYNAPSE_SERVER_NAME=example.com \
     -e SYNAPSE_REPORT_STATS=no \
     matrixdotorg/synapse:latest generate
-
 ```
 
 За основу можно взять пример конфигурации из репозитория `synapse/homeserver.example.yaml`.
+
+Пример настройки JSON-логов находится в `synapse/log.example.yaml`. Скопируйте его в `/var/lib/matrix-compose/data/log.yaml`, если используете указанный в примере путь `log_config: "/data/log.yaml"`. Каталог данных монтируется в контейнер как `/data`.
 
 Добавьте в `homeserver.yaml` строку:
 
@@ -158,7 +169,7 @@ docker run -it --rm \
 public_baseurl: "https://matrix.example.com/"
 ```
 
-База PostgreSQL подготавливается отдельно перед запуском Synapse, поэтому её учётные данные не передаются через `compose.yaml`. Сервис `postgresdb` использует существующий том `postgres_data`; его первичная инициализация в Compose не настроена. Создайте базу и пользователя согласно [документации Synapse](https://element-hq.github.io/synapse/latest/postgres.html).
+База PostgreSQL подготавливается отдельно перед запуском Synapse, поэтому её учётные данные не передаются через `compose.yaml`. Сервис `postgresdb` использует существующий том `postgres_data`. Его первичная инициализация в Compose не настроена. Создайте базу и пользователя согласно [документации Synapse](https://element-hq.github.io/synapse/latest/postgres.html).
 
 Пропишите данные для подключения к Postgres в `homeserver.yaml`:
 
@@ -169,7 +180,7 @@ database:
     user: synapse_user
     password: your_strong_password
     dbname: synapse
-    host: 1.2.3.4
+    host: postgresdb
     port: 5432
     cp_min: 5
     cp_max: 10
@@ -292,6 +303,28 @@ net.core.wmem_max=7500000
 
 Значение 7500000 рекомендовано библиотекой [quic-go](https://github.com/quic-go/quic-go/wiki/UDP-Buffer-Sizes), которую использует Caddy.
 
+Для доступа к Grafana Caddy использует взаимную TLS-аутентификацию (mTLS) и список разрешённых сертификатов. Перед запуском создайте собственный центр сертификации (CA), выпустите подписанный им клиентский сертификат для каждого доверенного устройства и установите сертификаты с их закрытыми ключами на устройства.
+
+Создайте каталог `caddy/grafana-mtls/` и разместите в нём:
+
+- `ca.crt` — публичный сертификат CA, которому Caddy доверяет при проверке клиентов.
+- `allowed.sha256` — список SHA-256 отпечатков полных клиентских сертификатов: по одному отпечатку в нижнем регистре без двоеточий и с `1` через пробел в каждой строке.
+
+Пример `allowed.sha256`:
+
+```text
+# Ноутбук
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 1
+# Телефон
+abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 1
+```
+
+После изменения `allowed.sha256` перезагрузите конфигурацию Caddy.
+
+В текущей конфигурации Caddy требует действительный клиентский сертификат. Без него TLS-соединение не установится, а клиент с сертификатом, отсутствующим в списке, получит пустой ответ HTTP 404. Клиенты должны поддерживать `X25519MLKEM768`. Внутренняя авторизация Grafana по логину и паролю сохраняется.
+
+Также можно изменить Caddyfile и использовать [Basic Auth, как в прошлых версиях](https://github.com/jpcshka/matrix-compose/blob/v3.0.0/caddy/Caddyfile), другой способ защиты или не добавлять защиту на уровне Caddy. Публичный доступ к Grafana без дополнительной защиты не рекомендуется.
+
 **Подробнее:**
 - [Документация Caddy](https://caddyserver.com/docs/)
 - [Hardened image](https://hub.docker.com/hardened-images/catalog/dhi/caddy)
@@ -400,22 +433,35 @@ prometheus:
 
 Caddy отдаёт метрики на отдельном порту `2018` — это настроено в `Caddyfile` и `prometheus/prometheus.yml`. Admin API Caddy слушает на `localhost:2019` внутри контейнера и используется для перезагрузки конфигурации.
 
-Grafana доступна через Caddy с basic_auth. Для генерации хэша пароля (argon2id):
-
-```bash
-docker compose exec -it caddy caddy hash-password --algorithm argon2id
-```
-
+Доступ к Grafana через Caddy защищён mTLS — подготовка сертификатов описана в разделе [Caddy](#caddy).
 
 **Подробнее:**
 - [Документация Prometheus](https://prometheus.io/docs/introduction/overview/)
 - [Документация Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)
 - [Документация Grafana](https://grafana.com/docs/grafana/latest/)
-- [Caddy hash-password](https://caddyserver.com/docs/command-line#caddy-hash-password)
 - [Документация Synapse](https://element-hq.github.io/synapse/latest/metrics-howto.html)
 
 ---
 
+### Vector & VictoriaLogs
+
+Стек логирования на базе [Vector](https://hub.docker.com/r/timberio/vector) для сбора логов и [VictoriaLogs](https://hub.docker.com/r/victoriametrics/victoria-logs) для их хранения. Для просмотра логов используется Grafana.
+
+Docker отправляет логи контейнеров через драйвер Splunk HEC в Vector. Vector нормализует записи и передаёт их в VictoriaLogs для хранения. Для сервисов, поддерживающих соответствующую настройку, включён JSON-формат логов.
+
+Для авторизации Docker в Vector задайте случайный `LOGS_TOKEN` в `.env`. Vector принимает логи на `127.0.0.1:8088` сервера, VictoriaLogs наружу не публикуется. Vector и VictoriaLogs используют стандартное логирование Docker, и не отправляют собственные логи в Vector.
+
+VictoriaLogs хранит логи до 7 дней с мягким ограничением размера в 2 GiB. Vector использует дисковый буфер до 512 MiB. Отправка логов Docker настроена в неблокирующем режиме: при длительном отказе или заполнении буферов записи могут теряться, но приложения не должны блокироваться из-за доставки логов.
+
+Для просмотра логов необходимо установить Grafana плагин [VictoriaLogs datasource](https://grafana.com/grafana/plugins/victoriametrics-logs-datasource/) и добавить источник данных `http://victorialogs:9428`.
+
+**Подробнее:**
+- [Документация Vector](https://vector.dev/docs/)
+- [Docker Splunk logging driver](https://docs.docker.com/engine/logging/drivers/splunk/)
+- [Документация VictoriaLogs](https://docs.victoriametrics.com/victorialogs/)
+- [Плагин VictoriaLogs для Grafana](https://github.com/VictoriaMetrics/victorialogs-datasource)
+
+---
 
 ## Эксплуатация
 
@@ -507,6 +553,7 @@ ssh-keyscan -t ed25519 example.com
 | `SSH_USER` | Пользователь на сервере (`gh-deploy`) |
 | `SSH_HOST` | IP-адрес или домен сервера |
 
+
 ---
 
 
@@ -568,3 +615,58 @@ export AWS_DEFAULT_REGION="your-region"
 ```
 
 > В процессе будет создан файл `cache.db` — его не стоит удалять: при последующих запусках он будет обновляться.
+
+---
+
+### Алерты
+
+Для алертов Grafana используется собственный сервер [ntfy](https://ntfy.sh/). Доступ к топикам по умолчанию запрещён, веб-интерфейс отключён. Используется `ntfy.sh` как upstream для push-доставки, основной топик хранится на сервере.
+
+1. Создайте двух пользователей ntfy. Команды запросят пароли:
+
+```bash
+docker compose exec ntfy ntfy user add grafana
+docker compose exec ntfy ntfy user add alerts-reader
+```
+
+2. Дайте доступ `grafana` только на публикацию, а `alerts-reader` — только подписку на топик `alerts`:
+
+```bash
+docker compose exec ntfy ntfy access grafana alerts write-only
+docker compose exec ntfy ntfy access alerts-reader alerts read-only
+```
+
+Проверить права можно командой `docker compose exec ntfy ntfy access`.
+
+3. Создайте токен для пользователя `grafana`:
+
+```bash
+docker compose exec ntfy ntfy token add --label=grafana grafana
+```
+
+Сохраните выданный токен. Без `--expires` он не истекает.
+
+4. В Grafana создайте Contact Point типа **Webhook**. Укажите URL `http://ntfy/` и метод `POST`. В настройках авторизации укажите схему `Bearer` и созданный токен.
+
+В поле **Custom Payload** задайте, например:
+
+```json
+{
+  "topic": "alerts",
+  "title": "Grafana",
+  "message": {{ printf "%s: %s" .Status .CommonLabels.alertname | data.ToJSON }}
+}
+```
+
+Шаблон формирует JSON-запрос к API ntfy. Стандартное тело webhook Grafana для этого не подходит.
+
+5. Установите приложение ntfy на устройства, добавьте собственный сервер `https://ntfy.example.com` и учётную запись `alerts-reader`, затем подпишитесь на топик `alerts`.
+
+Grafana отправляет уведомления напрямую по внутренней сети Docker. Снаружи Caddy пропускает только GET-запросы к `/alerts/auth`, `/alerts/json` и `/alerts/ws`. При изменении имени топика необходимо изменить и разрешённые пути в Caddyfile.
+
+**Подробнее:**
+- [Документация ntfy](https://docs.ntfy.sh/)
+- [Настройка доступа ntfy](https://docs.ntfy.sh/config/#access-control)
+- [Публикация через JSON API ntfy](https://docs.ntfy.sh/publish/#publish-as-json)
+- [Webhook в Grafana Alerting](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/)
+- [Подписка на уведомления ntfy](https://docs.ntfy.sh/subscribe/phone/)

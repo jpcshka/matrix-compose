@@ -17,9 +17,11 @@ A ready-to-use configuration for deploying a Matrix homeserver via Docker Compos
     - [LiveKit](#livekit)
     - [lk-jwt-service](#lk-jwt-service)
     - [Prometheus & Grafana](#prometheus--grafana)
+    - [Vector & VictoriaLogs](#vector--victorialogs)
 7. [Operations](#operations)
     - [Automated Deployment](#automated-deployment)
     - [Media Cleanup](#media-cleanup)
+    - [Alerts](#alerts)
 
 
 ---
@@ -34,6 +36,9 @@ A ready-to-use configuration for deploying a Matrix homeserver via Docker Compos
 - **[Grafana OSS](https://github.com/grafana/grafana)**: Observability and data visualization platform, developed by Grafana Labs in Go.
 - **[Node Exporter](https://github.com/prometheus/node_exporter)**: System metrics exporter, developed by Cloud Native Computing Foundation in Go.
 - **[Postgres Exporter](https://github.com/prometheus-community/postgres_exporter)**: PostgreSQL metrics exporter, developed by the Prometheus Community in Go.
+- **[Vector](https://github.com/vectordotdev/vector)**: Log collector, developed by Datadog in Rust.
+- **[VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs)**: Log storage, developed by VictoriaMetrics in Go.
+- **[ntfy](https://github.com/binwiederhier/ntfy)**: Push notification service, developed by Philipp Heckel in Go.
 
 
 ---
@@ -43,18 +48,23 @@ A ready-to-use configuration for deploying a Matrix homeserver via Docker Compos
 
 ```text
 .
-├── caddy/              # Caddy configuration (Caddyfile)
+├── caddy/              # Caddyfile and local Grafana certificate directory
+│   └── grafana-mtls/   # CA certificate and allowed fingerprints (created separately)
 ├── livekit/            # LiveKit configuration example (livekit.example.yaml)
 ├── prometheus/         # Prometheus configuration (prometheus.yml)
 ├── static/             # Static files
-├── synapse/            # Dockerfile and configuration examples for Synapse and lk-jwt-service
+├── synapse/            # Dockerfile, dependencies, and configuration examples
 │   ├── Dockerfile
 │   ├── homeserver.example.yaml
-│   └── lkjwt-service.example.yaml
+│   ├── lkjwt-service.example.yaml
+│   ├── log.example.yaml
+│   └── requirements.txt
+├── vector/             # Log collection configuration (vector.yaml)
 ├── .env.example        # Environment variables example
 └── compose.yaml        # Main compose file
 ```
 
+The `caddy/grafana-mtls/` directory is excluded from Git and created by the user.
 
 ---
 
@@ -88,13 +98,14 @@ A ready-to-use configuration for deploying a Matrix homeserver via Docker Compos
 
 ## DNS Setup
 
-Create A records for your Matrix homeserver and MatrixRTC domains pointing to your server's IP address.
+Create A records for the Matrix homeserver, MatrixRTC, Grafana, and ntfy domains.
 
 ```text
 example.com          A    203.0.113.1
 matrix.example.com   A    203.0.113.1
 livekit.example.com  A    203.0.113.1
 grafana.example.com  A    203.0.113.1
+ntfy.example.com     A    203.0.113.1
 ```
 
 > All services run on the same server, so all DNS records should point to the same IP address.
@@ -110,7 +121,7 @@ grafana.example.com  A    203.0.113.1
 cp .env.example .env
 ```
 
-2. Prepare the database and configure Synapse, LiveKit, and lk-jwt-service as described in the [Components](#components) section. Make sure domains and keys match across the configuration files and `.env`.
+2. Prepare the database and configure Synapse, LiveKit, and lk-jwt-service as described in the [Components](#components) section. Prepare the mTLS files for Grafana access as described in the [Caddy](#caddy) section. Make sure domains and keys match across the configuration files and `.env`.
 
 3. Start:
 
@@ -140,7 +151,7 @@ Configuration files, keys, and media are stored in `/var/lib/matrix-compose/data
 Create the directory:
 
 ```bash
-mkdir -p /var/lib/matrix-compose/data
+sudo mkdir -p /var/lib/matrix-compose/data
 ```
 
 Generate configuration files:
@@ -151,10 +162,11 @@ docker run -it --rm \
     -e SYNAPSE_SERVER_NAME=example.com \
     -e SYNAPSE_REPORT_STATS=no \
     matrixdotorg/synapse:latest generate
-
 ```
 
 You can also use the configuration example from the repository as a starting point: `synapse/homeserver.example.yaml`.
+
+An example JSON logging configuration is available in `synapse/log.example.yaml`. Copy it to `/var/lib/matrix-compose/data/log.yaml` if you use the example path `log_config: "/data/log.yaml"`. The data directory is mounted into the container as `/data`.
 
 Add the following line to `homeserver.yaml`:
 
@@ -162,7 +174,7 @@ Add the following line to `homeserver.yaml`:
 public_baseurl: "https://matrix.example.com/"
 ```
 
-The PostgreSQL database is prepared separately before starting Synapse, so its credentials are not passed through `compose.yaml`. The `postgresdb` service uses an existing `postgres_data` volume; its initial setup is not configured in Compose. Create the database and user as described in the [Synapse documentation](https://element-hq.github.io/synapse/latest/postgres.html).
+The PostgreSQL database is prepared separately before starting Synapse, so its credentials are not passed through `compose.yaml`. The `postgresdb` service uses an existing `postgres_data` volume. Its initial setup is not configured in Compose. Create the database and user as described in the [Synapse documentation](https://element-hq.github.io/synapse/latest/postgres.html).
 
 Configure the Postgres connection in `homeserver.yaml`:
 
@@ -173,7 +185,7 @@ database:
     user: synapse_user
     password: your_strong_password
     dbname: synapse
-    host: 1.2.3.4
+    host: postgresdb
     port: 5432
     cp_min: 5
     cp_max: 10
@@ -296,6 +308,28 @@ net.core.wmem_max=7500000
 
 The value 7500000 is recommended by the [quic-go](https://github.com/quic-go/quic-go/wiki/UDP-Buffer-Sizes) library used internally by Caddy.
 
+Caddy uses mutual TLS authentication (mTLS) and an allowlist of certificates to protect access to Grafana. Before starting, create your own certificate authority (CA), issue a client certificate signed by it for each trusted device, and install the certificates and their private keys on the devices.
+
+Create the `caddy/grafana-mtls/` directory and place the following files in it:
+
+- `ca.crt` — the public CA certificate that Caddy trusts when verifying clients.
+- `allowed.sha256` — a list of SHA-256 fingerprints of complete client certificates, one lowercase fingerprint without colons per line, followed by a space and `1`.
+
+Example `allowed.sha256`:
+
+```text
+# Laptop
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 1
+# Phone
+abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 1
+```
+
+Reload the Caddy configuration after changing `allowed.sha256`.
+
+In the current configuration, Caddy requires a valid client certificate. Without one, the TLS connection will not be established. A client with a certificate that is not on the allowlist receives an empty HTTP 404 response. Clients must support `X25519MLKEM768`. Grafana's own username and password authentication remains enabled.
+
+You can also change the Caddyfile to use [Basic Auth, as in previous versions](https://github.com/jpcshka/matrix-compose/blob/v3.0.0/caddy/Caddyfile), another protection method, or no additional protection at the Caddy level. Public access to Grafana without additional protection is not recommended.
+
 **See also:**
 - [Caddy Documentation](https://caddyserver.com/docs/)
 - [Hardened image](https://hub.docker.com/hardened-images/catalog/dhi/caddy)
@@ -404,19 +438,34 @@ However, Prometheus does not collect LiveKit metrics by default: the services do
 
 Caddy exposes metrics on a separate port, `2018` — this is configured in `Caddyfile` and `prometheus/prometheus.yml`. The Caddy Admin API listens on `localhost:2019` inside the container and is used to reload the configuration.
 
-Grafana is available via Caddy with basic_auth. To generate a password hash (argon2id):
-
-```bash
-docker compose exec -it caddy caddy hash-password --algorithm argon2id
-```
+Access to Grafana through Caddy is protected by mTLS. Certificate preparation is described in the [Caddy](#caddy) section.
 
 **See also:**
 - [Prometheus Documentation](https://prometheus.io/docs/introduction/overview/)
 - [Postgres Exporter Documentation](https://github.com/prometheus-community/postgres_exporter)
 - [Grafana Documentation](https://grafana.com/docs/grafana/latest/)
-- [Caddy hash-password](https://caddyserver.com/docs/command-line#caddy-hash-password)
 - [Synapse Metrics](https://element-hq.github.io/synapse/latest/metrics-howto.html)
 
+
+---
+
+### Vector & VictoriaLogs
+
+A logging stack based on [Vector](https://hub.docker.com/r/timberio/vector) for log collection and [VictoriaLogs](https://hub.docker.com/r/victoriametrics/victoria-logs) for storage. Grafana is used to view logs.
+
+Docker sends container logs to Vector through the Splunk HEC logging driver. Vector normalizes the records and forwards them to VictoriaLogs for storage. JSON logging is enabled for services that support it.
+
+Set a random `LOGS_TOKEN` in `.env` to authenticate Docker to Vector. Vector accepts logs on the server's `127.0.0.1:8088` address, and VictoriaLogs is not exposed externally. Vector and VictoriaLogs use Docker's default logging and do not send their own logs to Vector.
+
+VictoriaLogs stores logs for up to 7 days with a soft limit of 2 GiB. Vector uses a disk buffer of up to 512 MiB. Docker logging is configured in non-blocking mode. Records may be lost during prolonged outages or when buffers fill up, but applications should not block on log delivery.
+
+To view logs, install the [VictoriaLogs datasource](https://grafana.com/grafana/plugins/victoriametrics-logs-datasource/) Grafana plugin and add a data source at `http://victorialogs:9428`.
+
+**See also:**
+- [Vector Documentation](https://vector.dev/docs/)
+- [Docker Splunk logging driver](https://docs.docker.com/engine/logging/drivers/splunk/)
+- [VictoriaLogs Documentation](https://docs.victoriametrics.com/victorialogs/)
+- [VictoriaLogs plugin for Grafana](https://github.com/VictoriaMetrics/victorialogs-datasource)
 
 ---
 
@@ -572,3 +621,58 @@ export AWS_DEFAULT_REGION="your-region"
 ```
 
 > A `cache.db` file will be created during the process — do not delete it: it will be updated on subsequent runs.
+
+---
+
+### Alerts
+
+Grafana alerts use a self-hosted [ntfy](https://ntfy.sh/) server. Access to topics is denied by default, and the web interface is disabled. `ntfy.sh` is used as an upstream for push delivery, while the main topic is hosted on the server.
+
+1. Create two ntfy users. The commands will prompt for passwords:
+
+```bash
+docker compose exec ntfy ntfy user add grafana
+docker compose exec ntfy ntfy user add alerts-reader
+```
+
+2. Give `grafana` publish-only access and `alerts-reader` subscribe-only access to the `alerts` topic:
+
+```bash
+docker compose exec ntfy ntfy access grafana alerts write-only
+docker compose exec ntfy ntfy access alerts-reader alerts read-only
+```
+
+You can check permissions with `docker compose exec ntfy ntfy access`.
+
+3. Create a token for the `grafana` user:
+
+```bash
+docker compose exec ntfy ntfy token add --label=grafana grafana
+```
+
+Save the token. Without `--expires`, it does not expire.
+
+4. In Grafana, create a **Webhook** contact point. Set the URL to `http://ntfy/` and the method to `POST`. Set the authorization scheme to `Bearer` and enter the token.
+
+In **Custom Payload**, enter for example:
+
+```json
+{
+  "topic": "alerts",
+  "title": "Grafana",
+  "message": {{ printf "%s: %s" .Status .CommonLabels.alertname | data.ToJSON }}
+}
+```
+
+The template creates a JSON request for the ntfy API. The default Grafana webhook body is not suitable for this.
+
+5. Install the ntfy app on your devices, add your server `https://ntfy.example.com` and the `alerts-reader` account, then subscribe to the `alerts` topic.
+
+Grafana sends notifications directly over the internal Docker network. Externally, Caddy only allows GET requests to `/alerts/auth`, `/alerts/json`, and `/alerts/ws`. If you change the topic name, also change the allowed paths in the Caddyfile.
+
+**See also:**
+- [ntfy Documentation](https://docs.ntfy.sh/)
+- [ntfy access control](https://docs.ntfy.sh/config/#access-control)
+- [Publishing via the ntfy JSON API](https://docs.ntfy.sh/publish/#publish-as-json)
+- [Grafana Alerting webhook](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/)
+- [Subscribing to ntfy notifications](https://docs.ntfy.sh/subscribe/phone/)
