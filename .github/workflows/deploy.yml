@@ -24,9 +24,20 @@ jobs:
       - name: Validate Caddyfile
         run: |
           CADDY_IMAGE=$(docker compose --env-file .env.example config --format json | jq -er '.services.caddy.image')
-          grep -v '^#' .env.example | sed -e 's/ #.*$//' -e "s/^GRAFANA_PASSWORD_HASH='\(.*\)'$/GRAFANA_PASSWORD_HASH=\1/" > .env.validation
+          grep -v '^#' .env.example | sed 's/ #.*$//' > .env.validation
+
+          mkdir -p caddy/grafana-mtls
+          openssl req -x509 -newkey ec \
+            -pkeyopt ec_paramgen_curve:P-384 \
+            -sha384 -noenc -days 1 \
+            -subj '/CN=CI Test CA' \
+            -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+            -keyout /dev/null \
+            -out caddy/grafana-mtls/ca.crt
+          printf '%064d 1\n' 1 > caddy/grafana-mtls/allowed.sha256
+
           docker run --rm \
-            -v ${{ github.workspace }}/caddy:/etc/caddy \
+            -v "${{ github.workspace }}/caddy:/etc/caddy:ro" \
             --env-file .env.validation \
             "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile
 
